@@ -37,6 +37,19 @@
     .documents { margin-top: 24px; }
     .documents-label { color: #777; font-size: 10px; letter-spacing: 2px; text-transform: uppercase; margin-bottom: 10px; }
     .document-link { color: #aaa; font-size: 12px; text-decoration: none; }
+
+    .player { margin: 0 0 26px; padding: 18px; border: 1px solid #333; background: #151515; }
+    .player-label { color: #888; font-size: 10px; letter-spacing: 2px; text-transform: uppercase; margin-bottom: 8px; }
+    #nowPlaying { color: #eee; font-size: 14px; line-height: 1.5; min-height: 22px; margin-bottom: 12px; }
+    #audioPlayer { width: 100%; margin: 0 0 12px; }
+    .player-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+    .player-actions button, .play-track { background: transparent; color: #ddd; border: 1px solid #555; padding: 9px 12px; cursor: pointer; font-size: 11px; letter-spacing: 1px; }
+    .player-actions button:hover, .play-track:hover, .player-actions button.active { border-color: #eee; color: #fff; }
+    .track { gap: 12px; }
+    .track-name { flex: 1; }
+    .play-track { flex: 0 0 auto; }
+    #playerStatus { color: #777; font-size: 11px; margin-top: 10px; min-height: 16px; }
+
     @media (max-width: 520px) {
       .container { padding-top: 48px; }
       .track { gap: 12px; }
@@ -55,6 +68,17 @@
     </p>
 
     <div class="stats"><span id="count">262</span> tracks · FLAC</div>
+    <section class="player" aria-label="Music player">
+      <div class="player-label">Now playing</div>
+      <div id="nowPlaying">Choose a track to start listening</div>
+      <audio id="audioPlayer" controls preload="none"></audio>
+      <div class="player-actions">
+        <button id="previousTrack" type="button">PREVIOUS</button>
+        <button id="shuffleTrack" type="button" aria-pressed="false">SHUFFLE: OFF</button>
+        <button id="nextTrack" type="button">NEXT</button>
+      </div>
+      <div id="playerStatus" role="status" aria-live="polite">Playback uses the public Google Drive audio links.</div>
+    </section>
     <div class="search-wrap">
       <input id="search" type="search" placeholder="Search by song or artist..." autocomplete="off" aria-label="Search music archive">
     </div>
@@ -84,15 +108,91 @@
         const name = document.createElement("span");
         name.className = "track-name";
         name.textContent = track.name.replace(/\.flac$/i, "");
-        const link = document.createElement("a");
-        link.href = track.url;
-        link.target = "_blank";
-        link.rel = "noopener";
-        link.textContent = "OPEN ↗";
-        li.append(name, link);
+        const play = document.createElement("button");
+        play.className = "play-track";
+        play.type = "button";
+        play.textContent = "PLAY ▶";
+        play.addEventListener("click", () => playTrack(track));
+        li.append(name, play);
         list.append(li);
       }
     }
+
+
+    const audio = document.getElementById("audioPlayer");
+    const nowPlaying = document.getElementById("nowPlaying");
+    const playerStatus = document.getElementById("playerStatus");
+    const shuffleButton = document.getElementById("shuffleTrack");
+    let shuffle = false;
+    let queue = [];
+    let queueIndex = -1;
+
+    function shuffledOrder(items, firstTrack = null) {
+      const remaining = items.filter(item => item !== firstTrack);
+      for (let i = remaining.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [remaining[i], remaining[j]] = [remaining[j], remaining[i]];
+      }
+      return firstTrack ? [firstTrack, ...remaining] : remaining;
+    }
+
+    function driveAudioUrl(viewUrl) {
+      const match = viewUrl.match(/\/d\/([^/]+)/);
+      return match ? `https://drive.google.com/uc?export=download&id=${match[1]}` : viewUrl;
+    }
+
+    function playTrack(track) {
+      const filtered = tracks.filter(item => item.name.toLocaleLowerCase().includes(search.value.trim().toLocaleLowerCase()));
+      queue = shuffle ? shuffledOrder(filtered, track) : [...filtered];
+      queueIndex = queue.indexOf(track);
+      if (queueIndex < 0) { queue.unshift(track); queueIndex = 0; }
+      loadCurrentTrack();
+    }
+
+    function loadCurrentTrack() {
+      const track = queue[queueIndex];
+      if (!track) return;
+      nowPlaying.textContent = track.name.replace(/\.flac$/i, "");
+      playerStatus.textContent = "Loading audio from Google Drive…";
+      audio.src = driveAudioUrl(track.url);
+      audio.load();
+      audio.play().then(() => {
+        playerStatus.textContent = shuffle ? "Shuffle is on · tracks will not repeat until the queue ends." : "Sequential playback is on.";
+      }).catch(() => {
+        playerStatus.textContent = "Could not start playback. Google Drive may not expose this file as a direct audio stream in this browser.";
+      });
+    }
+
+    function nextTrack() {
+      if (!queue.length) return;
+      if (queueIndex + 1 >= queue.length) {
+        if (shuffle) queue = shuffledOrder(tracks.filter(item => item.name.toLocaleLowerCase().includes(search.value.trim().toLocaleLowerCase())));
+        else { playerStatus.textContent = "End of playlist."; return; }
+        queueIndex = 0;
+      } else queueIndex++;
+      loadCurrentTrack();
+    }
+
+    function previousTrack() {
+      if (!queue.length) return;
+      if (audio.currentTime > 3) { audio.currentTime = 0; return; }
+      queueIndex = Math.max(0, queueIndex - 1);
+      loadCurrentTrack();
+    }
+
+    shuffleButton.addEventListener("click", () => {
+      shuffle = !shuffle;
+      shuffleButton.textContent = `SHUFFLE: ${shuffle ? "ON" : "OFF"}`;
+      shuffleButton.classList.toggle("active", shuffle);
+      shuffleButton.setAttribute("aria-pressed", String(shuffle));
+      playerStatus.textContent = shuffle ? "Shuffle enabled for the next queue." : "Shuffle disabled.";
+    });
+    document.getElementById("nextTrack").addEventListener("click", nextTrack);
+    document.getElementById("previousTrack").addEventListener("click", previousTrack);
+    audio.addEventListener("ended", nextTrack);
+    audio.addEventListener("error", () => {
+      playerStatus.textContent = "Playback error. Google Drive may have blocked direct streaming for this file.";
+    });
 
     search.addEventListener("input", () => render(search.value));
     render();
